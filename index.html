@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#4a90e2">
+    <title>Reminder App PWA</title>
+    
+    <!-- Dynamic Manifest Placeholder -->
+    <link rel="manifest" id="my-manifest">
+    <link rel="apple-touch-icon" id="apple-icon" href="">
+    <link rel="icon" id="fav-icon" href="">
+
+    <style>
+        :root {
+            --primary: #4a90e2;
+            --danger: #ff4757;
+            --warning: #ffa502;
+            --success: #2ed573;
+            --white: #ffffff;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: #f1f2f6;
+            margin: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            text-align: center;
+            user-select: none;
+        }
+
+        .app-container {
+            background: var(--white);
+            width: 100%;
+            max-width: 400px;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            padding: 20px;
+            box-sizing: border-box;
+            box-shadow: 0 0 20px rgba(0,0,0,0.1);
+        }
+
+        @media (min-width: 401px) {
+            .app-container {
+                height: auto;
+                border-radius: 20px;
+                min-height: 600px;
+            }
+        }
+
+        h1 { margin-top: 0; color: #2f3542; }
+
+        .input-group { margin: 20px 0; text-align: left; }
+        label { font-weight: bold; color: #57606f; display: block; margin-bottom: 8px; }
+        
+        input {
+            width: 100%;
+            padding: 15px;
+            border: 2px solid #dfe4ea;
+            border-radius: 12px;
+            font-size: 18px;
+            box-sizing: border-box;
+            outline: none;
+            transition: 0.3s;
+        }
+        input:focus { border-color: var(--primary); }
+
+        button {
+            width: 100%;
+            padding: 16px;
+            border: none;
+            border-radius: 12px;
+            font-size: 18px;
+            font-weight: bold;
+            cursor: pointer;
+            margin-bottom: 15px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            transition: transform 0.1s;
+        }
+        button:active { transform: scale(0.98); }
+
+        .btn-primary { background-color: var(--primary); color: white; }
+        .btn-snooze { background-color: var(--warning); color: white; animation: pulse 1.5s infinite; }
+        .btn-ok { background-color: var(--success); color: white; }
+
+        #status-area {
+            margin-top: 20px;
+            padding: 15px;
+            background: #f1f2f6;
+            border-radius: 10px;
+            font-size: 14px;
+            color: #2f3542;
+        }
+
+        /* Alarm Overlay */
+        #alarm-overlay {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: var(--danger);
+            z-index: 999;
+            display: none;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            padding: 20px;
+            box-sizing: border-box;
+        }
+
+        .alarm-title { font-size: 2rem; margin-bottom: 10px; }
+        .alarm-task-name { font-size: 2.5rem; font-weight: bold; margin-bottom: 40px; text-decoration: underline; }
+
+        @keyframes pulse {
+            0% { box-shadow: 0 0 0 0 rgba(255, 165, 2, 0.7); }
+            70% { box-shadow: 0 0 0 15px rgba(255, 165, 2, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(255, 165, 2, 0); }
+        }
+
+        /* Screen Flash Animation */
+        .flashing { animation: flash-bg 1s infinite alternate; }
+        @keyframes flash-bg {
+            from { background-color: var(--danger); }
+            to { background-color: #000; }
+        }
+
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+
+    <div class="app-container" id="main-view">
+        <h1>⏰ রিমাইন্ডার অ্যাপ</h1>
+        
+        <div class="input-group">
+            <label for="task">কাজের নাম</label>
+            <input type="text" id="task" placeholder="কি করতে হবে?">
+        </div>
+
+        <div class="input-group">
+            <label for="time">সময় নির্ধারণ করুন</label>
+            <input type="time" id="time">
+        </div>
+
+        <button class="btn-primary" onclick="scheduleAlarm()">সেট করুন</button>
+
+        <div id="status-area">কোনো রিমাইন্ডার সেট করা নেই</div>
+        
+        <p style="font-size: 12px; color: #888; margin-top: auto;">
+            *ফোন সাইলেন্ট থাকলে সাউন্ড হবে না।<br>অ্যাপটি স্ক্রিনে ওপেন রাখুন।
+        </p>
+    </div>
+
+    <!-- Alarm Screen -->
+    <div id="alarm-overlay">
+        <div class="alarm-title">🔔 সময় হয়েছে!</div>
+        <div class="alarm-task-name" id="overlay-task">Task Name</div>
+        
+        <button class="btn-snooze" onclick="snooze()">
+            💤 ৩০ মিনিট পর আবার মনে করান (Snooze)
+        </button>
+        
+        <button class="btn-ok" onclick="stopAlarm()">
+            ✅ ঠিক আছে, কাজ শেষ (OK)
+        </button>
+    </div>
+
+    <script>
+        // --- 1. PWA Setup (Manifest & Service Worker Injection) ---
+        
+        // Create a simple icon programmatically
+        const iconCanvas = document.createElement('canvas');
+        iconCanvas.width = 192; iconCanvas.height = 192;
+        const ctx = iconCanvas.getContext('2d');
+        ctx.fillStyle = "#4a90e2";
+        ctx.fillRect(0, 0, 192, 192);
+        ctx.fillStyle = "white";
+        ctx.font = "100px Arial";
+        ctx.fillText("⏰", 40, 130);
+        const iconUrl = iconCanvas.toDataURL('image/png');
+
+        document.getElementById('apple-icon').href = iconUrl;
+        document.getElementById('fav-icon').href = iconUrl;
+
+        // Dynamic Manifest
+        const manifestData = {
+            "name": "Reminder App",
+            "short_name": "Reminder",
+            "start_url": ".",
+            "display": "standalone",
+            "background_color": "#ffffff",
+            "theme_color": "#4a90e2",
+            "icons": [{ "src": iconUrl, "sizes": "192x192", "type": "image/png" }]
+        };
+        
+        const manifestBlob = new Blob([JSON.stringify(manifestData)], {type: 'application/json'});
+        document.getElementById('my-manifest').href = URL.createObjectURL(manifestBlob);
+
+        // Service Worker (Minimal for PWA installability)
+        if ('serviceWorker' in navigator) {
+            const swCode = `
+                self.addEventListener('install', (e) => self.skipWaiting());
+                self.addEventListener('fetch', (e) => e.respondWith(fetch(e.request).catch(() => new Response("Offline"))));
+            `;
+            const swBlob = new Blob([swCode], {type: 'application/javascript'});
+            navigator.serviceWorker.register(URL.createObjectURL(swBlob))
+                .catch(err => console.log('SW Error:', err));
+        }
+
+        // --- 2. App Logic ---
+
+        let alarmTimer = null;
+        let wakeLock = null;
+        let audioCtx = null;
+        let oscillator = null;
+        let loopInterval = null;
+
+        // Wake Lock to keep screen on (Important for phones)
+        async function requestWakeLock() {
+            if ('wakeLock' in navigator) {
+                try {
+                    wakeLock = await navigator.wakeLock.request('screen');
+                } catch (err) {
+                    console.error(`${err.name}, ${err.message}`);
+                }
+            }
+        }
+
+        // Audio Engine (No external files needed)
+        function startSound() {
+            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            
+            // Resume context if suspended (browser policy)
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+
+            oscillator = audioCtx.createOscillator();
+            const gainNode = audioCtx.createGain();
+
+            oscillator.type = 'square';
+            oscillator.frequency.value = 800; // Beep frequency
+            
+            // Connect
+            oscillator.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+            
+            // Pulsating sound effect
+            let isOn = true;
+            oscillator.start();
+            
+            loopInterval = setInterval(() => {
+                if(isOn) {
+                    gainNode.gain.setValueAtTime(0, audioCtx.currentTime);
+                    if(navigator.vibrate) navigator.vibrate(0);
+                } else {
+                    gainNode.gain.setValueAtTime(1, audioCtx.currentTime);
+                    if(navigator.vibrate) navigator.vibrate([500]);
+                }
+                isOn = !isOn;
+            }, 500);
+        }
+
+        function stopSound() {
+            if (oscillator) {
+                oscillator.stop();
+                oscillator.disconnect();
+                oscillator = null;
+            }
+            if (loopInterval) {
+                clearInterval(loopInterval);
+                loopInterval = null;
+            }
+            if (navigator.vibrate) navigator.vibrate(0);
+        }
+
+        // Alarm Logic
+        function scheduleAlarm() {
+            const task = document.getElementById('task').value;
+            const timeVal = document.getElementById('time').value;
+
+            if (!task || !timeVal) {
+                alert("দয়া করে কাজের নাম এবং সময় দিন!");
+                return;
+            }
+
+            // Request permission for sound
+            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+            const now = new Date();
+            const [h, m] = timeVal.split(':');
+            let targetDate = new Date();
+            targetDate.setHours(h, m, 0, 0);
+
+            if (targetDate < now) {
+                targetDate.setDate(targetDate.getDate() + 1); // Tomorrow
+            }
+
+            setTimer(targetDate, task);
+            requestWakeLock(); // Keep phone awake
+        }
+
+        function setTimer(dateObj, taskName) {
+            if (alarmTimer) clearTimeout(alarmTimer);
+            
+            const now = new Date();
+            const diff = dateObj - now;
+
+            document.getElementById('status-area').innerHTML = 
+                `<strong>সেট করা হয়েছে:</strong> ${taskName}<br><strong>সময়:</strong> ${dateObj.toLocaleTimeString()}`;
+            
+            // Store globally
+            window.currentTask = taskName;
+
+            alarmTimer = setTimeout(() => {
+                triggerAlarm(taskName);
+            }, diff);
+        }
+
+        function triggerAlarm(taskName) {
+            const overlay = document.getElementById('alarm-overlay');
+            document.getElementById('overlay-task').innerText = taskName;
+            
+            overlay.style.display = 'flex';
+            overlay.classList.add('flashing');
+            
+            startSound();
+        }
+
+        function snooze() {
+            stopSound();
+            const overlay = document.getElementById('alarm-overlay');
+            overlay.classList.remove('flashing');
+            overlay.style.display = 'none';
+
+            // 30 Minutes Snooze
+            const snoozeDuration = 30 * 60 * 1000; 
+            // const snoozeDuration = 10000; // (Testing: 10 seconds)
+            
+            const now = new Date();
+            const nextAlarm = new Date(now.getTime() + snoozeDuration);
+
+            setTimer(nextAlarm, window.currentTask);
+            alert("৩০ মিনিটের জন্য স্নুজ করা হয়েছে!");
+        }
+
+        function stopAlarm() {
+            stopSound();
+            const overlay = document.getElementById('alarm-overlay');
+            overlay.classList.remove('flashing');
+            overlay.style.display = 'none';
+            
+            if (wakeLock) wakeLock.release();
+            
+            document.getElementById('status-area').innerText = "✅ কাজ সম্পন্ন হয়েছে।";
+            document.getElementById('task').value = "";
+            document.getElementById('time').value = "";
+        }
+    </script>
+</body>
+</html>
